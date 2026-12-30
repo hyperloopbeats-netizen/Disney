@@ -3,20 +3,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CodexDrawer } from './components/CodexDrawer';
 import { PlayingHud } from './components/PlayingHud';
 import { SanctumDrawer } from './components/SanctumDrawer';
 import { StatusModal } from './components/StatusModal';
+import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { nextTutorialStep, TutorialHint, TutorialStep } from './components/TutorialHint';
 import { ArmoryTab, UpgradesModal } from './components/UpgradesModal';
 import { BreachLedgerSimulation } from './game/core/simulation';
-import { loadSave, writeSave } from './game/core/storage';
+import { bankMatchResult } from './game/core/banking';
+import { KeyBindings } from './game/core/keyBindings';
+import { LedgerKernel } from './game/core/ledger';
+import { defaultGraphicsQuality, loadSave, writeSave } from './game/core/storage';
 import {
   CombatStance,
   CommanderClassId,
   FormationShape,
   GameHudSnapshot,
+  GraphicsQuality,
   LootItem,
   PersistedLedgerSave,
   SquadArchetypeId,
@@ -38,20 +44,34 @@ export default function App() {
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('upgrades');
   const [muted, setMuted] = useState(false);
-  const [showMobileControls, setShowMobileControls] = useState(() =>
+  const wantsTouchControls = () =>
     typeof window !== 'undefined'
       ? window.innerWidth <= 900 || window.matchMedia?.('(pointer: coarse)').matches === true
-      : false,
-  );
+      : false;
+  const [showMobileControls, setShowMobileControls] = useState(wantsTouchControls);
+  // Once the player toggles touch controls by hand, resizing no longer changes them.
+  const mobileControlsManualRef = useRef(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<TutorialStep>(() => (loadSave().tutorialDone ? 3 : 0));
+  const tutorialStartFormationRef = useRef<FormationShape | null>(null);
 
+  // Save-integrity check on startup: the last committed checkpoint must still
+  // match the chain head that was saved with it.
+  const [saveWarning] = useState<string | null>(() => {
+    if (!save.lastCheckpointDigest || !save.lastCheckpointPayload) return null;
+    const head = save.lastCheckpointHead ?? save.ledgerHeadHash;
+    return LedgerKernel.verifyFor(head, save.lastCheckpointPayload, save.lastCheckpointDigest)
+      ? null
+      : 'Your last ledger checkpoint no longer matches this save. It may have been edited outside the game.';
+  });
   const saveRef = useRef(save);
+  const matchBankedRef = useRef(false);
   saveRef.current = save;
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth <= 900) {
-        setShowMobileControls(true);
-      }
+      if (!mobileControlsManualRef.current) setShowMobileControls(wantsTouchControls());
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -61,6 +81,64 @@ export default function App() {
     saveRef.current = next;
     setSave(next);
     writeSave(next);
+  };
+
+  const showNotice = (text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice((cur) => (cur === text ? null : cur)), 6000);
+  };
+
+  // Saves a match's rewards. Items past the inventory limit are salvaged for
+  // Scrap, which goes to the simulation too, since it holds the running total.
+  const bankMatch = (snapNow: GameHudSnapshot) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const result = bankMatchResult(saveRef.current, snapNow, sim.collectedItems);
+    sim.collectedItems = [];
+    sim.scrap += result.salvagedScrap;
+    persist(result.save);
+    if (result.salvaged.length > 0) {
+      showNotice(
+        `Inventory full: salvaged ${result.salvaged.length} weaker item${result.salvaged.length === 1 ? '' : 's'} for ${result.salvagedScrap} Scrap.`,
+      );
+    }
+  };
+
+  // Leaving a match early (title, restart, closing the tab) still keeps its loot.
+  const bankIfMidMatch = () => {
+    const sim = simRef.current;
+    if (!sim || matchBankedRef.current) return;
+    if (sim.phase !== 'playing' && sim.phase !== 'paused') return;
+    bankMatch(sim.getHudSnapshot());
+  };
+
+  const restartMatch = () => {
+    bankIfMidMatch();
+    engineRef.current?.triggerRematchReset(true);
+  };
+
+  const handleVolume = (v: number) => {
+    engineRef.current?.audio.setVolume(v);
+    persist({ ...saveRef.current, volume: v });
+  };
+
+  const handleGraphicsQuality = (q: GraphicsQuality) => {
+    engineRef.current?.setGraphicsQuality(q);
+    persist({ ...saveRef.current, graphicsQuality: q });
+  };
+
+  const handleKeyBindings = (b: KeyBindings) => {
+    engineRef.current?.setKeyBindings(b);
+    persist({ ...saveRef.current, keyBindings: b });
+  };
+
+  const onKeyCaptureChange = useCallback((capturing: boolean) => {
+    if (engineRef.current) engineRef.current.keyCaptureActive = capturing;
+  }, []);
+
+  const handleSkipTutorial = () => {
+    setTutorialStep(3);
+    persist({ ...saveRef.current, tutorialDone: true });
   };
 
   useEffect(() => {
@@ -90,29 +168,30 @@ export default function App() {
     const engine = new BattlefieldEngine(container, sim, {
       onHudUpdate: (nextSnap) => {
         setSnap(nextSnap);
-        // Bank collected loot & best score automatically on phase change
+        if (nextSnap.phase === 'playing') {
+          if (tutorialStartFormationRef.current === null) tutorialStartFormationRef.current = nextSnap.activeFormation;
+          setTutorialStep((step) => {
+            const next = nextTutorialStep(step, nextSnap, tutorialStartFormationRef.current ?? nextSnap.activeFormation);
+            if (next === 3 && step !== 3) persist({ ...saveRef.current, tutorialDone: true });
+            return next;
+          });
+        }
+        // Bank the match once, on the first HUD update after it ends. The HUD
+        // keeps updating ten times a second on the victory and defeat screens,
+        // so without this guard the save was rewritten (and Scrap added) on
+        // every tick.
         if (nextSnap.phase === 'victory' || nextSnap.phase === 'defeat') {
-          const cur = saveRef.current;
-          const newLoot = sim.collectedItems.filter((it) => !cur.inventory.some((x) => x.id === it.id));
-          if (newLoot.length > 0 || nextSnap.score > cur.bestScore || nextSnap.phase === 'victory') {
-            sim.collectedItems = [];
-            persist({
-              ...cur,
-              inventory: [...newLoot, ...cur.inventory].slice(0, 40),
-              scrap: cur.scrap + nextSnap.scrap,
-              bestScore: Math.max(cur.bestScore, nextSnap.score),
-              highestRift:
-                nextSnap.phase === 'victory'
-                  ? Math.max(cur.highestRift, nextSnap.riftTier + 1)
-                  : cur.highestRift,
-              ledgerHeadHash: nextSnap.ledgerHeadHash,
-              ledgerCount: nextSnap.ledgerCount,
-            });
+          if (!matchBankedRef.current) {
+            matchBankedRef.current = true;
+            bankMatch(nextSnap);
           }
+        } else if (nextSnap.phase === 'playing' || nextSnap.phase === 'title') {
+          matchBankedRef.current = false;
         }
       },
-      onCalloutsUpdate: setCallouts,
-      onLootLabelsUpdate: setLootLabels,
+      // Skip the re-render when both the old and new lists are empty.
+      onCalloutsUpdate: (next) => setCallouts((prev) => (prev.length === 0 && next.length === 0 ? prev : next)),
+      onLootLabelsUpdate: (next) => setLootLabels((prev) => (prev.length === 0 && next.length === 0 ? prev : next)),
       onAudioMuteChange: setMuted,
       onToggleSanctum: () => {
         setCodexOpen(false);
@@ -131,6 +210,13 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    engine.setGraphicsQuality(initialSave.graphicsQuality ?? defaultGraphicsQuality());
+    engine.setKeyBindings(initialSave.keyBindings);
+    engine.audio.setVolume(initialSave.volume ?? 1);
+
+    // Keep loot from a match the player closes the tab on.
+    const onPageHide = () => bankIfMidMatch();
+    window.addEventListener('pagehide', onPageHide);
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
@@ -138,6 +224,7 @@ export default function App() {
     }
 
     return () => {
+      window.removeEventListener('pagehide', onPageHide);
       engine.dispose();
       engineRef.current = null;
       simRef.current = null;
@@ -205,13 +292,14 @@ export default function App() {
     syncSimFromSave(next, false);
   };
 
-  const handleCommitCheckpoint = (payload: string, digest: string) => {
+  const handleCommitCheckpoint = (payload: string, digest: string, headHash: string) => {
     const sim = simRef.current;
     if (!sim) return;
     persist({
       ...save,
       lastCheckpointPayload: payload,
       lastCheckpointDigest: digest,
+      lastCheckpointHead: headHash,
       ledgerHeadHash: sim.ledger.headHash,
       ledgerCount: sim.ledger.count,
     });
@@ -310,6 +398,7 @@ export default function App() {
     setSanctumOpen(false);
     setCodexOpen(false);
     setUpgradesOpen(false);
+    bankIfMidMatch();
     engineRef.current?.triggerRematchReset(false);
   };
 
@@ -328,6 +417,8 @@ export default function App() {
           onOpenSanctum={() => setSanctumOpen(true)}
           onOpenCodex={() => setCodexOpen(true)}
           onSwitchTeam={handleSelectTeam}
+          saveWarning={saveWarning}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 
@@ -335,11 +426,15 @@ export default function App() {
       {snap && snap.phase === 'playing' && (
         <PlayingHud
           snap={snap}
+          keyBindings={save.keyBindings}
           callouts={callouts}
           lootLabels={lootLabels}
           muted={muted}
           showMobileControls={showMobileControls}
-          onToggleMobileControls={() => setShowMobileControls((v) => !v)}
+          onToggleMobileControls={() => {
+            mobileControlsManualRef.current = true;
+            setShowMobileControls((v) => !v);
+          }}
           onToggleMute={() => {
             const m = engineRef.current?.audio.toggleMute() ?? false;
             setMuted(m);
@@ -348,7 +443,7 @@ export default function App() {
             simRef.current?.togglePause();
             if (simRef.current) setSnap(simRef.current.getHudSnapshot());
           }}
-          onReset={() => engineRef.current?.triggerRematchReset(true)}
+          onReset={restartMatch}
           onToggleLowGore={handleToggleLowGore}
           onOpenSanctum={() => {
             setCodexOpen(false);
@@ -391,8 +486,9 @@ export default function App() {
             simRef.current?.togglePause();
             if (simRef.current) setSnap(simRef.current.getHudSnapshot());
           }}
-          onRestart={() => engineRef.current?.triggerRematchReset(true)}
+          onRestart={restartMatch}
           onReturnTitle={handleReturnTitle}
+          onOpenSettings={() => setSettingsOpen(true)}
           onNextRift={handleNextRift}
         />
       )}
@@ -415,6 +511,30 @@ export default function App() {
 
       {/* Codex & Live Verification Harnesses Drawer */}
       {codexOpen && <CodexDrawer onClose={() => setCodexOpen(false)} />}
+
+      {/* First-match tutorial */}
+      {snap && snap.phase === 'playing' && !settingsOpen && (
+        <TutorialHint step={tutorialStep} touch={showMobileControls} keyBindings={save.keyBindings} onSkip={handleSkipTutorial} />
+      )}
+
+      {notice && (
+        <div role="status" className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 hud-plate rounded px-4 py-2 text-sm text-amber-200">
+          {notice}
+        </div>
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          volume={save.volume ?? 1}
+          graphicsQuality={save.graphicsQuality ?? defaultGraphicsQuality()}
+          keyBindings={save.keyBindings}
+          onVolume={handleVolume}
+          onGraphicsQuality={handleGraphicsQuality}
+          onKeyBindings={handleKeyBindings}
+          onCaptureChange={onKeyCaptureChange}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* Armory, 50-Item Upgrades/Weapons/Bonuses & 5-Act Storyline Modal */}
       {upgradesOpen && snap && (

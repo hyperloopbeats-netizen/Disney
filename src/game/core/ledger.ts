@@ -127,13 +127,27 @@ export class LedgerKernel {
   }
 
   public computeCheckpointDigest(statePayload: string): string {
-    return sha256Hex(`${this._chainHash}|${statePayload}`);
+    return LedgerKernel.digestFor(this._chainHash, statePayload);
   }
 
   public verifyCheckpoint(statePayload: string, expectedDigest: string): boolean {
+    return LedgerKernel.verifyFor(this._chainHash, statePayload, expectedDigest);
+  }
+
+  /** Digest of a checkpoint taken when the chain head was `headHash`. */
+  public static digestFor(headHash: string, statePayload: string): string {
+    return sha256Hex(`${headHash || 'GENESIS'}|${statePayload}`);
+  }
+
+  /**
+   * Checks a saved checkpoint against the chain head saved with it, so it keeps
+   * verifying after later kills, a rematch or a page reload. This is a
+   * save-integrity check, not anti-cheat: the save and the hash both live in
+   * the browser, so anyone can recompute it.
+   */
+  public static verifyFor(headHash: string, statePayload: string, expectedDigest: string): boolean {
     return (
-      this.computeCheckpointDigest(statePayload).toLowerCase() ===
-      expectedDigest.trim().toLowerCase()
+      LedgerKernel.digestFor(headHash, statePayload).toLowerCase() === expectedDigest.trim().toLowerCase()
     );
   }
 

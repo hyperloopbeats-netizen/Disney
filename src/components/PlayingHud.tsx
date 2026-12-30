@@ -17,11 +17,14 @@ import {
   GameHudSnapshot,
 } from '../game/core/types';
 import { ProjectedCallout, ProjectedLootLabel } from '../game/scene/BattlefieldEngine';
+import heroPortraitUrl from '../assets/hero-portrait.webp';
+import { displayKey, KeyBindings } from '../game/core/keyBindings';
 import { GothicMinimap } from './GothicMinimap';
 import { MobileControls } from './MobileControls';
 
 interface PlayingHudProps {
   snap: GameHudSnapshot;
+  keyBindings?: KeyBindings;
   callouts: ProjectedCallout[];
   lootLabels: ProjectedLootLabel[];
   muted: boolean;
@@ -142,6 +145,7 @@ function SkillIcon({ id }: { id: 'cleave' | 'slam' | 'rally' | 'volley' | 'dodge
 
 export function PlayingHud({
   snap,
+  keyBindings,
   callouts,
   lootLabels,
   muted,
@@ -229,9 +233,9 @@ export function PlayingHud({
             className="w-10 h-10 sm:w-[52px] sm:h-[52px] rounded-full overflow-hidden border-2 border-[#c8953a] shadow-[0_4px_14px_rgba(0,0,0,0.85)]"
             style={{
               backgroundColor: '#191614',
-              backgroundImage: 'url(/assets/aistudio/image_970fd16a.jpeg)',
-              backgroundSize: '1900%',
-              backgroundPosition: '2.5% 5.5%',
+              backgroundImage: `url(${heroPortraitUrl})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
               backgroundRepeat: 'no-repeat',
             }}
           />
@@ -579,7 +583,7 @@ export function PlayingHud({
                         : 'bg-[#12100f]/92 border-stone-700/60 text-stone-400 hover:text-stone-200'
                     }`}
                   >
-                    {s.key}:{s.label}
+                    {displayKey(keyBindings, s.key)}:{s.label}
                   </button>
                 );
               })}
@@ -619,7 +623,7 @@ export function PlayingHud({
                   key={f.key}
                   type="button"
                   tabIndex={-1}
-                  title={`Formation ${f.label} [${f.key}]`}
+                  title={`Formation ${f.label} [${displayKey(keyBindings, f.key)}]`}
                   onClick={(e) => {
                     e.currentTarget.blur();
                     onFormation(f.shape);
@@ -632,7 +636,7 @@ export function PlayingHud({
                 >
                   <FormationIcon shape={f.shape} active={active} />
                   <span className="text-[6.5px] sm:text-[8px] font-mono-num leading-none text-stone-200 mt-[1px]">
-                    {f.key}
+                    {displayKey(keyBindings, f.key)}
                   </span>
                 </button>
               );
@@ -648,7 +652,7 @@ export function PlayingHud({
                   key={sk.key}
                   type="button"
                   tabIndex={-1}
-                  title={`${sk.name} [${sk.key}]`}
+                  title={`${sk.name} [${displayKey(keyBindings, sk.key)}]`}
                   onClick={(e) => {
                     e.currentTarget.blur();
                     onCastSkill(skillId);
@@ -666,7 +670,7 @@ export function PlayingHud({
                     <SkillIcon id={skillId} />
                   </div>
                   <span className="relative z-10 text-[6.5px] sm:text-[8px] font-mono-num leading-none text-[#f0c77c] mt-[1px]">
-                    {sk.cooldownRemaining > 0.05 ? sk.cooldownRemaining.toFixed(0) : sk.key === 'Space' ? 'Spc' : sk.key}
+                    {sk.cooldownRemaining > 0.05 ? sk.cooldownRemaining.toFixed(0) : displayKey(keyBindings, sk.key) === 'Space' ? 'Spc' : displayKey(keyBindings, sk.key)}
                   </span>
                 </button>
               );

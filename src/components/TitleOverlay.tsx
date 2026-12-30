@@ -8,6 +8,8 @@ interface TitleOverlayProps {
   onOpenSanctum: () => void;
   onOpenCodex: () => void;
   onSwitchTeam: (team: TeamId) => void;
+  saveWarning?: string | null;
+  onOpenSettings?: () => void;
 }
 
 export function TitleOverlay({
@@ -18,6 +20,8 @@ export function TitleOverlay({
   onOpenSanctum,
   onOpenCodex,
   onSwitchTeam,
+  saveWarning,
+  onOpenSettings,
 }: TitleOverlayProps) {
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-8 md:p-12">
@@ -145,6 +149,15 @@ export function TitleOverlay({
           >
             Codex &amp; Tests
           </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-4 py-3 text-sm font-medium text-stone-300 hud-plate-muted hover:text-stone-100 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Settings
+            </button>
+          )}
         </div>
 
         {bestScore > 0 && (
@@ -152,12 +165,18 @@ export function TitleOverlay({
             Best Score {Math.round(bestScore)} · Highest Rift {highestRift}
           </div>
         )}
+
+        {saveWarning && (
+          <div role="status" className="mt-3 text-xs text-amber-300 font-mono-num">
+            {saveWarning}
+          </div>
+        )}
       </div>
 
       {/* Bottom Safe Margin Flat Control Hint */}
       <div className="relative z-10 flex items-center justify-between text-xs text-stone-300/80">
         <span className="tracking-wide">
-          WASD Move · LMB/Q Cleave · E Breach Slam · R Rally · F Volley · Space Dodge · 1–4 Formations · Right-Click Order
+          WASD Move · LMB/Q Cleave · E Breach Slam · R Rally · F Volley · Space Dodge · 1–4 Formations · Right-Click Order · Keys can be changed in Settings
         </span>
       </div>
     </div>

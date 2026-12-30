@@ -20,7 +20,10 @@ import {
 import { CqcDamageSolver } from './cqcSolver';
 import { ImpactFeedbackBuffer } from './feedbackBuffer';
 import { FormationRoleSolver } from './formationSolver';
+import { buildHudSnapshot } from './hudSnapshot';
 import { LedgerKernel } from './ledger';
+import { createRng, matchSeed, Rng } from './rng';
+import { SpatialGrid } from './spatialGrid';
 import { generateLevel } from './levelGenerator';
 import {
   CATALOG_BONUSES,
@@ -337,20 +340,31 @@ export class BreachLedgerSimulation {
   public drainedLastFrame = 0;
   public lastEventText = 'Warband deployed. Breach the Outer Gate.';
 
-  private frontHits = 0;
-  private flankHits = 0;
-  private rearHits = 0;
-  private guardedHits = 0;
-  private flankWrapPressure = 0;
-  private pressureState: FlankPressureState = FlankPressureState.Clear;
+  /** @internal read by hudSnapshot.ts */
+  public frontHits = 0;
+  /** @internal read by hudSnapshot.ts */
+  public flankHits = 0;
+  /** @internal read by hudSnapshot.ts */
+  public rearHits = 0;
+  /** @internal read by hudSnapshot.ts */
+  public guardedHits = 0;
+  /** @internal read by hudSnapshot.ts */
+  public flankWrapPressure = 0;
+  /** @internal read by hudSnapshot.ts */
+  public pressureState: FlankPressureState = FlankPressureState.Clear;
   private enemyVolleyCd = 11.5;
-  private commanderRecharging = false;
+  /** @internal read by hudSnapshot.ts */
+  public commanderRecharging = false;
   private formationDirty = false;
   private alertedCamps = new Set<string>();
   private readonly shard: ShardId = { x: 0, y: 0, epoch: 1 };
   private allySpawnSeq = 0;
 
   public collectedItems: LootItem[] = [];
+  /** Every random draw in the simulation comes from here, seeded per match. */
+  private rng: Rng = createRng(1);
+  /** Alive soldiers bucketed by position, rebuilt each step for neighbour checks. */
+  private readonly soldierGrid = new SpatialGrid<SimSoldier>(4);
 
   constructor(config: SimConfig) {
     this.config = { ...config };
@@ -566,6 +580,7 @@ export class BreachLedgerSimulation {
 
   public reset(startPlaying = false): void {
     this.level = generateLevel(this.level.seed, this.config.riftTier);
+    this.rng = createRng(matchSeed(this.level.seed, this.config.riftTier));
     this.tick = 0;
     this.elapsedSeconds = 0;
     this.hitstopTimer = 0;
@@ -852,7 +867,8 @@ export class BreachLedgerSimulation {
     return best;
   }
 
-  private resolveDistrictName(x: number, z: number): string {
+  /** @internal used by hudSnapshot.ts */
+  public resolveDistrictName(x: number, z: number): string {
     for (const pub of this.level.pubs) {
       if (Math.hypot(x - pub.x, z - pub.z) <= pub.radius + 3) {
         return `${pub.name} (Safe Hearth)`;
@@ -1812,7 +1828,7 @@ export class BreachLedgerSimulation {
       this.addCallout(prop.x, 2.2, prop.z, `DESTROYED +${scrapGain} SCR`, '#fbbf24');
       void hitX;
       void hitZ;
-      if (Math.random() < 0.18) {
+      if (this.rng() < 0.18) {
         const item = generateDeterministicLoot(this.lootCounter++ * 97 + this.tick, this.config.riftTier);
         this.lootDrops.push({ id: item.id, x: prop.x, z: prop.z, item, age: 0 });
       }
@@ -2051,6 +2067,11 @@ export class BreachLedgerSimulation {
     else if (wrapR >= 2) this.pressureState = FlankPressureState.WrapRight;
     else this.pressureState = FlankPressureState.Clear;
 
+    // Built once per step: nearby-soldier lookups for separation, and the foe
+    // list enemies search (previously re-allocated for every enemy each tick).
+    this.soldierGrid.rebuild(this.soldiers, (o) => o.state.isAlive && !o.removed);
+    const enemyFoes = [this.commander, ...aliveAllies];
+
     let allyIdx = 0;
     for (const s of this.soldiers) {
       if (s.removed) continue;
@@ -2094,7 +2115,7 @@ export class BreachLedgerSimulation {
         continue;
       }
 
-      const foes = isAlly ? aliveEnemies : [this.commander, ...aliveAllies];
+      const foes = isAlly ? aliveEnemies : enemyFoes;
       let nearestFoe: SimSoldier | null = null;
       let nearestDist = Infinity;
       for (const f of foes) {
@@ -2279,8 +2300,9 @@ export class BreachLedgerSimulation {
       let sepX = 0;
       let sepZ = 0;
       const sepRadius = s.archetype === 'brute' ? 2.2 : 1.55;
-      for (const other of this.soldiers) {
-        if (other === s || !other.state.isAlive) continue;
+      // Margin covers soldiers that moved a little since the grid was built this step.
+      this.soldierGrid.forEachNear(s.x, s.z, sepRadius + 0.5, (other) => {
+        if (other === s || !other.state.isAlive) return;
         const dx = s.x - other.x;
         const dz = s.z - other.z;
         const dSq = dx * dx + dz * dz;
@@ -2290,7 +2312,7 @@ export class BreachLedgerSimulation {
           sepX += (dx / d) * push;
           sepZ += (dz / d) * push;
         }
-      }
+      });
 
       if (s.stagger <= 0) {
         const dx = targetX - s.x;
@@ -2658,7 +2680,7 @@ export class BreachLedgerSimulation {
         if (isDefenderAlly) {
           this.squadMorale01 = Math.max(0.15, this.squadMorale01 - 0.035);
         }
-      } else if (res.wasGuarded && Math.random() < 0.35) {
+      } else if (res.wasGuarded && this.rng() < 0.35) {
         this.audioCues.push({ kind: 'parry', intensity: 0.6 });
       } else if (attacker === this.commander) {
         this.audioCues.push({ kind: 'hit', intensity: 0.85 });
@@ -2718,7 +2740,7 @@ export class BreachLedgerSimulation {
           this.grantHeroXp(Math.round(baseXp * cat.xpGainMult), defender.x, defender.z);
 
           // POST-KILL BONUS ORBS: restore Hero HP, Unit HP, or Unit Count!
-          const dropRoll = Math.random();
+          const dropRoll = this.rng();
           const dropChance =
             (defender.archetype === 'boss' || isMonster ? 1.0 : defender.archetype === 'brute' ? 0.65 : 0.36) *
             cat.postKillOrbRateMult;
@@ -2985,7 +3007,8 @@ export class BreachLedgerSimulation {
     }
   }
 
-  private computeStoryProgress(): { progress: number; target: number } {
+  /** @internal used by hudSnapshot.ts */
+  public computeStoryProgress(): { progress: number; target: number } {
     const spec = getActSpec(this.story.currentAct);
     const enemyGroupsDefeated = this.level.camps
       .filter((c) => c.groupKind !== 'monster_group')
@@ -3096,243 +3119,8 @@ export class BreachLedgerSimulation {
     if (this.callouts.length > 16) this.callouts.shift();
   }
 
+  /** Built in hudSnapshot.ts; the minimap part refreshes twice a second. */
   public getHudSnapshot(): GameHudSnapshot {
-    const aliveAllies = this.soldiers.filter((s) => s.team === this.config.playerTeam && s.state.isAlive);
-    const totalAllies = this.soldiers.filter((s) => s.team === this.config.playerTeam).length;
-    const aliveEnemies = this.soldiers.filter((s) => s.team !== this.config.playerTeam && s.state.isAlive);
-    const totalEnemies = this.soldiers.filter((s) => s.team !== this.config.playerTeam).length;
-    const boss = this.soldiers.find((s) => s.archetype === 'boss' && s.state.isAlive);
-
-    const frontCount = aliveAllies.filter((s) => s.role === FormationRole.Frontliner).length;
-    const reachCount = aliveAllies.filter((s) => s.role === FormationRole.ReachSupport).length;
-    const flankCount = aliveAllies.filter((s) => s.role === FormationRole.Flanker).length;
-
-    const cqc: CqcTelemetrySnapshot = {
-      squadId: this.config.squadArchetype,
-      aliveCount: aliveAllies.length,
-      frontCount,
-      reachCount,
-      flankCount,
-      frontHits: this.frontHits,
-      flankHits: this.flankHits,
-      rearHits: this.rearHits,
-      guardedHits: this.guardedHits,
-      flankWrapPressure01: this.flankWrapPressure,
-      pressureState: this.pressureState,
-    };
-
-    const skills: SkillCooldownSnapshot[] = [
-      {
-        key: 'Q',
-        name: 'Cleave',
-        roleHint: '3-Hit Combo · +10 Fury',
-        cooldownRemaining: this.skillCd.cleave,
-        cooldownMax: 0.42,
-        cost: 0,
-        canCast: this.skillCd.cleave <= 0,
-      },
-      {
-        key: 'E',
-        name: 'Breach Slam',
-        roleHint: 'Launch & Break · 25 Fury',
-        cooldownRemaining: this.skillCd.slam,
-        cooldownMax: 4.2,
-        cost: 25,
-        canCast: this.skillCd.slam <= 0 && this.commanderFury >= 25,
-      },
-      {
-        key: 'R',
-        name: 'Banner Rally',
-        roleHint: 'Heal & Morale · 20 Fury',
-        cooldownRemaining: this.skillCd.rally,
-        cooldownMax: 7.5,
-        cost: 20,
-        canCast: this.skillCd.rally <= 0 && this.commanderFury >= 20,
-      },
-      {
-        key: 'F',
-        name: 'Siege Volley',
-        roleHint: 'Trebuchet · 35 Fury',
-        cooldownRemaining: this.skillCd.volley,
-        cooldownMax: 9.0,
-        cost: 35,
-        canCast: this.skillCd.volley <= 0 && this.commanderFury >= 35,
-      },
-      {
-        key: 'Space',
-        name: 'Dodge',
-        roleHint: 'Roll · i-Frames',
-        cooldownRemaining: this.skillCd.dodge,
-        cooldownMax: 1.35,
-        cost: 0,
-        canCast: this.skillCd.dodge <= 0,
-      },
-    ];
-
-    const anatPreview = [0, 1, 2, 3, 4, 5].map((z) => {
-      const [start, end] = AnatomyCqcMap.zoneRange(z);
-      let intact = 0;
-      const total = end - start + 1;
-      for (let i = start; i <= end; i++) {
-        if (!this.commander.state.detached[i]) intact++;
-      }
-      return intact / total;
-    });
-
-    const detachedCmd = Array.from(this.commander.state.detached).filter((v) => v > 0).length;
-
-    const legions = this.level.camps.map((camp) => {
-      const members = this.soldiers.filter((s) => s.legionId === camp.id);
-      const alive = members.filter((s) => s.state.isAlive).length;
-      return {
-        id: camp.id,
-        name: camp.name,
-        x: camp.x,
-        z: camp.z,
-        alive,
-        total: members.length,
-        defeated: members.length > 0 && alive === 0,
-      };
-    });
-    const enemyGroups = this.level.camps.filter((c) => c.groupKind !== 'monster_group');
-    const legionsDefeated = legions.filter(
-      (l) => enemyGroups.some((e) => e.id === l.id) && l.defeated,
-    ).length;
-    const squadRecharging = aliveAllies.filter((s) => s.behavior === 'recharge' || s.behavior === 'resting').length;
-    const destructiblesRemaining = this.level.props.filter((p) => !p.destroyed).length;
-
-    const monsterGroupsDefeated = this.level.camps
-      .filter((c) => c.groupKind === 'monster_group')
-      .filter((c) => {
-        const members = this.soldiers.filter((s) => s.legionId === c.id);
-        return members.length > 0 && members.every((s) => !s.state.isAlive);
-      }).length;
-    const monsterGroupsTotal = this.level.camps.filter((c) => c.groupKind === 'monster_group').length;
-    const scatteredAlive = aliveEnemies.filter((s) => (s.legionId ?? '').startsWith('scattered_')).length;
-    const scatteredTotal = this.level.scatteredMonsters.length;
-    const actSpec = getActSpec(this.story.currentAct);
-    const storyProg = this.computeStoryProgress();
-    const wpnDef = getWeaponDef(this.catalog.equippedWeaponId);
-
-    const objectiveText = this.inStartingBase
-      ? `${this.level.startingBase.name} · FULL RECHARGE ACTIVE`
-      : `${actSpec.title} · ${storyProg.progress}/${storyProg.target} · ${actSpec.subtitle}`;
-
-    return {
-      phase: this.phase,
-      wave: this.story.currentAct,
-      maxWaves: this.maxWaves,
-      riftTier: this.config.riftTier,
-      elapsedSeconds: this.elapsedSeconds,
-      commanderHp: Math.round(this.commander.hp),
-      commanderMaxHp: Math.round(this.commander.maxHp),
-      commanderGhostHp: Math.round(this.commanderGhostHp),
-      commanderFury: Math.round(this.commanderFury),
-      commanderMaxFury: this.commanderMaxFury,
-      commanderX: this.commander.x,
-      commanderZ: this.commander.z,
-      commanderYaw: this.commander.yaw,
-      commanderStrength: Math.round(this.commander.strength),
-      commanderRecharging: this.commanderRecharging,
-      commanderStaggered: this.commander.stagger > 0,
-      commanderDetachedParts: detachedCmd,
-      commanderAnatomyPreview: anatPreview,
-      commanderModifiers: AnatomyCqcMap.computeModifiers(this.commander.state.detached),
-      heroLevel: this.heroLevel,
-      heroXp: Math.round(this.heroXp),
-      heroXpNext: xpRequiredForLevel(this.heroLevel),
-      upgrades: { ...this.upgrades },
-      levelSeed: this.level.seed,
-      levelName: this.level.name,
-      biomeName: this.level.theme.name,
-      wallMaxX: this.level.wallMaxX,
-      gateZ: this.level.gateZ,
-      gateHalfOpening: this.level.gateHalfOpening,
-      destructiblesRemaining,
-      destructiblesTotal: this.level.props.length,
-      gateHp: Math.round(this.gateHp),
-      gateMaxHp: this.gateMaxHp,
-      gateBreached: this.gateBreached,
-      bossHp: boss ? Math.round(boss.hp) : 0,
-      bossMaxHp: boss ? Math.round(boss.maxHp) : 0,
-      bossName: 'Rift Warden Malakor',
-      bossActive: Boolean(boss),
-      playerTeam: this.config.playerTeam,
-      activeFormation: this.activeFormation,
-      activeStance: this.activeStance,
-      squadMorale01: this.squadMorale01,
-      squadAlive: aliveAllies.length,
-      squadMax: totalAllies,
-      squadRecharging,
-      enemyAlive: aliveEnemies.length,
-      enemyMax: totalEnemies,
-      kills: this.kills,
-      partsDetached: this.partsDetached,
-      scrap: Math.round(this.scrap),
-      score: this.score,
-      bestScore: Math.max(this.config.bestScore, this.score),
-      objectiveText,
-      legionsDefeated,
-      legionsTotal: enemyGroups.length,
-      legions,
-      pubs: this.level.pubs,
-      activeZoneName: this.inStartingBase
-        ? `${this.level.startingBase.name} (Full Recharge)`
-        : this.resolveDistrictName(this.commander.x, this.commander.z),
-      ledgerCount: this.ledger.count,
-      ledgerHeadHash: this.ledger.headHash,
-      cqc,
-      skills,
-      nearbyLootCount: this.lootDrops.length,
-      inventoryCount: this.collectedItems.length,
-      lastEventText: this.lastEventText,
-      lowGoreMode: this.config.lowGoreMode,
-      drainedBatchLastFrame: this.drainedLastFrame,
-      pendingFeedbackCount: this.feedback.count,
-      minimapEntities: [
-        { x: this.level.startingBase.x, z: this.level.startingBase.z, kind: 'pub' as const, label: 'Base Sanctum' },
-        ...this.level.pubs.map((p) => ({ x: p.x, z: p.z, kind: 'pub' as const, label: p.name })),
-        ...legions
-          .filter((l) => !l.defeated)
-          .slice(0, 40)
-          .map((l) => ({ x: l.x, z: l.z, kind: 'legion' as const, label: l.name })),
-        ...aliveAllies.map((s) => ({ x: s.x, z: s.z, kind: 'ally' as const })),
-        ...aliveEnemies.slice(0, 80).map((s) => ({
-          x: s.x,
-          z: s.z,
-          kind: s.archetype === 'boss' || s.archetype === 'monster' ? ('boss' as const) : ('enemy' as const),
-        })),
-        ...this.lootDrops.map((d) => ({ x: d.x, z: d.z, kind: 'loot' as const })),
-      ],
-      charge01: this.charge01,
-      isCharging: this.isCharging,
-      chargeDirX: this.chargeDirX,
-      chargeDirZ: this.chargeDirZ,
-      inStartingBase: this.inStartingBase,
-      startingBase: this.level.startingBase,
-      monsterGroupsDefeated,
-      monsterGroupsTotal,
-      scatteredAlive,
-      scatteredTotal,
-      restoreOrbsCount: this.restoreOrbs.length,
-      telegraphCount: this.telegraphs.length,
-      equippedWeaponId: this.catalog.equippedWeaponId,
-      equippedWeaponName: wpnDef.name,
-      unlockedWeapons: [...this.catalog.unlockedWeapons],
-      ownedBonuses: [...this.catalog.ownedBonuses],
-      catalogUpgradeRanks: { ...this.catalog.upgradeRanks },
-      storyAct: this.story.currentAct,
-      storyTitle: actSpec.title,
-      storySubtitle: actSpec.subtitle,
-      storySpeaker: actSpec.speaker,
-      storyDialogue: actSpec.dialogue,
-      storyObjective: actSpec.objectiveLabel,
-      storyProgress: storyProg.progress,
-      storyTarget: storyProg.target,
-      storyCompletedActs: [...this.story.completedActs],
-      storyCampaignComplete: this.story.campaignComplete,
-      showActBanner: this.story.actBannerDismissed < this.story.currentAct,
-      lastRestoreText: this.lastRestoreText,
-    };
+    return buildHudSnapshot(this);
   }
 }

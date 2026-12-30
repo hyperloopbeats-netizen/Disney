@@ -1,0 +1,6 @@
+{
+  "name": "BreachLedger",
+  "description": "Dark-fantasy ARPG-Warband siege action game with 50-part anatomy CQC, dynamic formations, loot aspects, and SHA-256 ledger checkpoints.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

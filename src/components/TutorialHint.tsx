@@ -29,12 +29,12 @@ export function TutorialHint({ step, touch, keyBindings, onSkip }: TutorialHintP
     ? [
         'Drag the left stick to move. Drag and release the right stick to swing at an enemy.',
         'Tap Breach Slam to knock back a crowd. Dodge Roll gets you out of trouble.',
-        'Use the formation buttons on the bar to change how your squad lines up.',
+        'Use the formation buttons on the bar, or the Orders button, to change how your squad lines up.',
       ]
     : [
         `Move with ${k('W')} ${k('A')} ${k('S')} ${k('D')}. Press ${k('Q')} or click to cleave an enemy.`,
         `Press ${k('E')} for Breach Slam to knock back a crowd. ${k('Space')} dodges.`,
-        `Press ${k('1')} to ${k('4')} to change your squad's formation.`,
+        `Press ${k('1')} to ${k('4')} to change your squad's formation, or ${k('G')} for the orders menu.`,
       ];
   return (
     <div className="fixed top-24 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,520px)] pointer-events-auto">

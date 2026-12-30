@@ -28,6 +28,7 @@ export const KEY_ACTIONS: readonly KeyAction[] = [
   { id: 'charging', label: 'Stance: Charging', defaultCode: 'KeyV' },
   { id: 'rallyStance', label: 'Stance: Rally', defaultCode: 'KeyB' },
   { id: 'recall', label: 'Recall wounded', defaultCode: 'KeyH' },
+  { id: 'orders', label: 'Orders menu', defaultCode: 'KeyG' },
   { id: 'sanctum', label: 'Open Sanctum', defaultCode: 'KeyI' },
   { id: 'upgrades', label: 'Open Armory', defaultCode: 'KeyU' },
   { id: 'codex', label: 'Open Codex', defaultCode: 'KeyC' },

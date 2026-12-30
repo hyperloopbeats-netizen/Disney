@@ -6,6 +6,7 @@ interface StatusModalProps {
   onRestart: () => void;
   onReturnTitle: () => void;
   onNextRift?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function StatusModal({
@@ -14,6 +15,7 @@ export function StatusModal({
   onRestart,
   onReturnTitle,
   onNextRift,
+  onOpenSettings,
 }: StatusModalProps) {
   const isVictory = snap.phase === 'victory';
   const isDefeat = snap.phase === 'defeat';
@@ -105,6 +107,15 @@ export function StatusModal({
           >
             Title
           </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-4 py-2.5 text-sm font-medium rounded border border-stone-800 text-stone-400 hover:text-stone-100 cursor-pointer"
+            >
+              Settings
+            </button>
+          )}
         </div>
       </div>
     </div>

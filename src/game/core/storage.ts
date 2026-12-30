@@ -12,8 +12,16 @@ import {
 import { createDefaultCatalogState } from './catalog';
 import { createDefaultStoryState } from './storyline';
 import { createDefaultUpgradeState } from './upgrades';
+import type { GraphicsQuality } from './types';
 
 const STORAGE_KEY = 'breachledger_save_v1';
+
+/** Low on phones and small screens, High elsewhere. */
+export function defaultGraphicsQuality(): GraphicsQuality {
+  if (typeof window === 'undefined') return 'high';
+  const touch = window.matchMedia?.('(pointer: coarse)').matches === true;
+  return touch || window.innerWidth <= 900 ? 'low' : 'high';
+}
 
 export function createDefaultSave(): PersistedLedgerSave {
   const starter = getStarterInventory();

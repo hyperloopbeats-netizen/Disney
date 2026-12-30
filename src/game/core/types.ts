@@ -721,5 +721,14 @@ export interface PersistedLedgerSave {
   ledgerCount: number;
   lastCheckpointPayload: string;
   lastCheckpointDigest: string;
+  /** Ledger chain head when the last checkpoint was committed. */
+  lastCheckpointHead?: string;
+  /** Player settings. Missing on older saves; see storage.ts for defaults. */
+  graphicsQuality?: GraphicsQuality;
+  volume?: number;
+  keyBindings?: Record<string, string>;
+  tutorialDone?: boolean;
   updatedAt: string;
 }
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';

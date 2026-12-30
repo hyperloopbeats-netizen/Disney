@@ -12,8 +12,9 @@ import {
   verifyFormationAndAnatomy,
   verifyShieldWallGuardAndWedgeFlank,
 } from './harnesses';
-import { bankMatchResult } from './banking';
-import { sha256Hex } from './ledger';
+import { bankMatchResult, fitInventory, SALVAGE_VALUE } from './banking';
+import { buildKeyTranslation, displayKey, rebind, translateKey } from './keyBindings';
+import { LedgerKernel, sha256Hex } from './ledger';
 import { createDefaultSave } from './storage';
 import { BreachLedgerSimulation } from './simulation';
 import { STORY_ACTS } from './storyline';
@@ -21,6 +22,8 @@ import {
   CombatStance,
   CommanderClassId,
   FormationShape,
+  LootItem,
+  LootRarity,
   SquadArchetypeId,
   TeamId,
 } from './types';
@@ -526,11 +529,100 @@ test('Match rewards bank once as plain totals, not on every victory-screen tick'
   sim.scrap += 320; // pretend the match earned 320 Scrap
   const snap = { ...sim.getHudSnapshot(), phase: 'victory' as const };
 
-  const banked = bankMatchResult(save, snap, []);
+  const banked = bankMatchResult(save, snap, []).save;
   assert.equal(banked.scrap, save.scrap + 320);
   assert.equal(banked.highestRift, Math.max(save.highestRift, 2));
 
   // Banking the same finished match again must not add anything.
-  const again = bankMatchResult(banked, snap, []);
+  const again = bankMatchResult(banked, snap, []).save;
   assert.equal(again.scrap, banked.scrap);
+});
+
+function botMatch(seconds: number): BreachLedgerSimulation {
+  const sim = new BreachLedgerSimulation({
+    playerTeam: TeamId.IronDawn,
+    commanderClass: CommanderClassId.BastionWarden,
+    squadArchetype: SquadArchetypeId.Shieldbearers,
+    equippedAspects: [],
+    equippedGear: {},
+    riftTier: 1,
+    lowGoreMode: false,
+    bestScore: 0,
+    levelSeed: 101,
+  });
+  sim.reset(true);
+  for (let f = 0; f < seconds * 60 && sim.phase === 'playing'; f++) {
+    const c = sim.commander;
+    let best: { x: number; z: number } | null = null;
+    let bd = Infinity;
+    for (const e of sim.soldiers) {
+      if (e.team === TeamId.IronDawn || !e.state.isAlive) continue;
+      const d = Math.hypot(e.x - c.x, e.z - c.z);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    const mx = best && bd > 2.2 ? (best.x - c.x) / bd : 0;
+    const mz = best && bd > 2.2 ? (best.z - c.z) / bd : 0;
+    sim.step(1 / 60, {
+      moveX: mx,
+      moveZ: mz,
+      aimX: best?.x ?? 0,
+      aimZ: best?.z ?? 0,
+      hasAim: Boolean(best),
+      wantCleave: f % 20 === 0,
+      wantSlam: f % 300 === 0,
+      wantRally: false,
+      wantVolley: f % 600 === 0,
+      wantDodge: false,
+      wantBraceHeld: false,
+    });
+  }
+  return sim;
+}
+
+test('Same seed and same inputs play out the same match', () => {
+  const a = botMatch(20);
+  const b = botMatch(20);
+  assert.ok(a.kills > 0, 'the bot should land kills in 20 seconds');
+  assert.equal(a.kills, b.kills);
+  assert.equal(a.ledger.headHash, b.ledger.headHash);
+  assert.equal(a.scrap, b.scrap);
+});
+
+test('A ledger checkpoint still verifies after later kills', () => {
+  const sim = botMatch(0);
+  const head = sim.ledger.headHash;
+  const payload = JSON.stringify({ scrap: sim.scrap });
+  const digest = LedgerKernel.digestFor(head, payload);
+  const later = botMatch(20);
+  assert.notEqual(later.ledger.headHash, head, 'kills should move the chain head');
+  assert.ok(LedgerKernel.verifyFor(head, payload, digest));
+  assert.ok(!LedgerKernel.verifyFor(head, payload.replace(/\d+/, '999999'), digest));
+});
+
+test('Rebinding a key swaps with the action that used it', () => {
+  const b = rebind({}, 'cleave', 'KeyE');
+  const map = buildKeyTranslation(b);
+  assert.equal(translateKey(map, 'KeyE'), 'KeyQ'); // E now cleaves
+  assert.equal(translateKey(map, 'KeyQ'), 'KeyE'); // Q took over Breach Slam
+  assert.equal(translateKey(map, 'Enter'), 'Enter');
+  assert.equal(displayKey(b, 'Q'), 'E');
+});
+
+test('A full inventory salvages the weakest items for Scrap and keeps equipped ones', () => {
+  const save = createDefaultSave();
+  const equipped = Object.values(save.equippedGear)[0]!;
+  const filler: LootItem[] = Array.from({ length: 45 }, (_, i) => ({
+    ...equipped,
+    id: `filler_${i}`,
+    rarity: LootRarity.Common,
+    power: i,
+  }));
+  const fit = fitInventory([...filler, equipped], new Set([equipped.id]));
+  assert.equal(fit.inventory.length, 40);
+  assert.ok(fit.inventory.some((it) => it.id === equipped.id));
+  assert.equal(fit.salvaged.length, 6);
+  assert.equal(fit.salvagedScrap, 6 * SALVAGE_VALUE[LootRarity.Common]);
 });

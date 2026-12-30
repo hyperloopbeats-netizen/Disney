@@ -5,6 +5,7 @@ import { SimAudioCue } from './core/simulation';
 export class BreachAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private volume = 1;
   private lastPlayed = new Map<string, number>();
 
   public isMuted(): boolean {
@@ -13,6 +14,11 @@ export class BreachAudio {
 
   public setMuted(m: boolean): void {
     this.muted = m;
+  }
+
+  /** Master volume from 0 (silent) to 1. */
+  public setVolume(v: number): void {
+    this.volume = Math.min(1, Math.max(0, v));
   }
 
   public toggleMute(): boolean {
@@ -36,7 +42,7 @@ export class BreachAudio {
   }
 
   public playCue(cue: SimAudioCue): void {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    if (this.muted || this.volume <= 0 || !this.ctx || this.ctx.state !== 'running') return;
     const nowMs = performance.now();
     const prev = this.lastPlayed.get(cue.kind) ?? 0;
     const minGap = cue.kind === 'hit' || cue.kind === 'parry' ? 65 : 110;
@@ -45,7 +51,7 @@ export class BreachAudio {
 
     const t = this.ctx.currentTime;
     const pitchJitter = 0.92 + Math.random() * 0.16;
-    const gainScale = Math.min(1, Math.max(0.2, cue.intensity ?? 0.7));
+    const gainScale = Math.min(1, Math.max(0.2, cue.intensity ?? 0.7)) * this.volume;
 
     switch (cue.kind) {
       case 'parry':

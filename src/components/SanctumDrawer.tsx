@@ -27,7 +27,7 @@ interface SanctumDrawerProps {
   onSelectTeam: (team: TeamId) => void;
   onToggleAspect: (aspectId: string) => void;
   onEquipLoot: (item: LootItem) => void;
-  onCommitCheckpoint: (payload: string, digest: string) => void;
+  onCommitCheckpoint: (payload: string, digest: string, headHash: string) => void;
 }
 
 const ZONE_LABELS = ['Head (0–5)', 'Torso (6–17)', 'Off-Hand (18–27)', 'Sword Arm (28–32)', 'Legs (33–43)', 'Banner (44–49)'];
@@ -45,6 +45,8 @@ export function SanctumDrawer({
   onCommitCheckpoint,
 }: SanctumDrawerProps) {
   const [ledgerMsg, setLedgerMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Checkpoints saved before this field existed were hashed with the head saved beside them.
+  const savedHead = save.lastCheckpointHead ?? save.ledgerHeadHash;
 
   const buildPayload = () =>
     JSON.stringify({
@@ -59,8 +61,9 @@ export function SanctumDrawer({
 
   const handleCommit = () => {
     const payload = buildPayload();
-    const digest = ledger.computeCheckpointDigest(payload);
-    onCommitCheckpoint(payload, digest);
+    const head = ledger.headHash;
+    const digest = LedgerKernel.digestFor(head, payload);
+    onCommitCheckpoint(payload, digest, head);
     setLedgerMsg({ ok: true, text: `Checkpoint committed · SHA-256 ${digest.slice(0, 16)}…` });
   };
 
@@ -69,12 +72,12 @@ export function SanctumDrawer({
       setLedgerMsg({ ok: false, text: 'No committed checkpoint yet. Click Commit Checkpoint first.' });
       return;
     }
-    const ok = ledger.verifyCheckpoint(save.lastCheckpointPayload, save.lastCheckpointDigest);
+    const ok = LedgerKernel.verifyFor(savedHead, save.lastCheckpointPayload, save.lastCheckpointDigest);
     setLedgerMsg({
       ok,
       text: ok
         ? `Integrity VALID · Hash matches ${save.lastCheckpointDigest.slice(0, 16)}…`
-        : 'Integrity MISMATCH · Chain diverged or save modified.',
+        : 'Integrity MISMATCH · The save was changed after this checkpoint.',
     });
   };
 
@@ -93,7 +96,7 @@ export function SanctumDrawer({
       return;
     }
     const tampered = save.lastCheckpointPayload.replace(/("scrap":\d+)/, '"scrap":999999');
-    const rejected = !ledger.verifyCheckpoint(tampered, save.lastCheckpointDigest);
+    const rejected = !LedgerKernel.verifyFor(savedHead, tampered, save.lastCheckpointDigest);
     setLedgerMsg({
       ok: rejected,
       text: rejected
@@ -116,7 +119,7 @@ export function SanctumDrawer({
               Sanctum &amp; Warband Loadout
             </h2>
             <p className="text-xs text-stone-400">
-              Changes apply on next Rematch Reset · Scrap {Math.round(save.scrap + snap.scrap)} · Ledger Entries {snap.ledgerCount}
+              Changes apply on next Rematch Reset · Scrap {Math.round(snap.scrap)} · Ledger Entries {snap.ledgerCount}
             </p>
           </div>
           <button

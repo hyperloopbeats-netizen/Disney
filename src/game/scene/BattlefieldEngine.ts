@@ -5,6 +5,8 @@
 // - 3-phase animated axe swing combo + airborne launch & knockdown poses
 // - Procedural level builder hook (`rebuildLevel`), destructible prop sync, & pooled Debris/Blood/Spark VFX
 
+import { buildKeyTranslation, KeyBindings, translateKey } from '../core/keyBindings';
+import type { GraphicsQuality } from '../core/types';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BreachAudio } from '../audio';
@@ -197,6 +199,9 @@ export class BattlefieldEngine {
   private disposed = false;
   private lastTime = 0;
   private hudAccum = 0;
+  private keyTranslation = buildKeyTranslation(undefined);
+  /** True while the settings panel waits for a key to bind; game keys are ignored. */
+  public keyCaptureActive = false;
   private simAccum = 0;
   private lastPhase = '';
 
@@ -410,6 +415,37 @@ export class BattlefieldEngine {
       isIron ? 0xf6c465 : 0xc084fc,
     );
     this.bloodPool.lowGoreMode = this.sim.config.lowGoreMode;
+  }
+
+  /**
+   * Low: no shadows, pixel ratio 1. Medium: hard shadows, pixel ratio up to 1.5.
+   * High: soft shadows, pixel ratio up to 2. Software WebGL always stays at Low.
+   */
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    const q: GraphicsQuality = this.isSoftwareGl ? 'low' : quality;
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = q === 'low' ? 1 : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
+    const shadows = q !== 'low';
+    const shadowType = q === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const shadowChanged = this.renderer.shadowMap.enabled !== shadows || this.renderer.shadowMap.type !== shadowType;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.shadowMap.enabled = shadows;
+    this.renderer.shadowMap.type = shadowType;
+    this.keyLight.castShadow = shadows;
+    if (shadowChanged) {
+      // Materials compile shadow support in; rebuild them for the new setting.
+      this.scene.traverse((obj) => {
+        const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
+        else if (mat) mat.needsUpdate = true;
+      });
+    }
+    this.onResize();
+  }
+
+  public setKeyBindings(bindings: KeyBindings | undefined): void {
+    this.keyTranslation = buildKeyTranslation(bindings);
+    this.keys.clear();
   }
 
   public syncHud(): void {
@@ -1469,16 +1505,19 @@ export class BattlefieldEngine {
   private onKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (this.keyCaptureActive) return;
+    // Rebound keys arrive here as the default code of their action.
+    const code = translateKey(this.keyTranslation, e.code);
 
     this.audio.unlock();
 
-    if (this.sim.phase === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
+    if (this.sim.phase === 'title' && (code === 'Enter' || code === 'Space')) {
       e.preventDefault();
       this.startGame();
       return;
     }
 
-    if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (code === 'Escape' || code === 'KeyP') {
       if (this.sim.phase === 'playing' || this.sim.phase === 'paused') {
         this.sim.togglePause();
         this.syncBodyDataset();
@@ -1487,55 +1526,54 @@ export class BattlefieldEngine {
       return;
     }
 
-    if (e.code === 'KeyM') {
+    if (code === 'KeyM') {
       const m = this.audio.toggleMute();
       this.callbacks.onAudioMuteChange?.(m);
       return;
     }
 
-    if (e.code === 'Tab') {
-      e.preventDefault();
+    if (code === 'KeyI') {
       this.callbacks.onToggleSanctum?.();
       return;
     }
 
-    if (e.code === 'KeyU') {
+    if (code === 'KeyU') {
       this.callbacks.onToggleUpgrades?.();
       return;
     }
 
-    if (e.code === 'KeyC') {
+    if (code === 'KeyC') {
       this.callbacks.onToggleCodex?.();
       return;
     }
 
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
       this.mouseAimActive = false;
     }
 
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
       e.preventDefault();
     }
 
     if (!e.repeat) {
-      this.edge.add(e.code);
+      this.edge.add(code);
       if (this.sim.phase === 'playing') {
-        if (e.code === 'Digit1') this.sim.setFormation(FormationShape.ShieldWall);
-        else if (e.code === 'Digit2') this.sim.setFormation(FormationShape.Wedge);
-        else if (e.code === 'Digit3') this.sim.setFormation(FormationShape.Crescent);
-        else if (e.code === 'Digit4') this.sim.setFormation(FormationShape.Ring);
-        else if (e.code === 'KeyZ') this.sim.setStance(CombatStance.Advance);
-        else if (e.code === 'KeyX') this.sim.setStance(CombatStance.Braced);
-        else if (e.code === 'KeyV') this.sim.setStance(CombatStance.Charging);
-        else if (e.code === 'KeyB') this.sim.setStance(CombatStance.Rally);
-        else if (e.code === 'KeyH') this.sim.recallWoundedToPub();
+        if (code === 'Digit1') this.sim.setFormation(FormationShape.ShieldWall);
+        else if (code === 'Digit2') this.sim.setFormation(FormationShape.Wedge);
+        else if (code === 'Digit3') this.sim.setFormation(FormationShape.Crescent);
+        else if (code === 'Digit4') this.sim.setFormation(FormationShape.Ring);
+        else if (code === 'KeyZ') this.sim.setStance(CombatStance.Advance);
+        else if (code === 'KeyX') this.sim.setStance(CombatStance.Braced);
+        else if (code === 'KeyV') this.sim.setStance(CombatStance.Charging);
+        else if (code === 'KeyB') this.sim.setStance(CombatStance.Rally);
+        else if (code === 'KeyH') this.sim.recallWoundedToPub();
       }
     }
-    this.keys.add(e.code);
+    this.keys.add(code);
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
-    this.keys.delete(e.code);
+    this.keys.delete(translateKey(this.keyTranslation, e.code));
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -1593,6 +1631,13 @@ export class BattlefieldEngine {
   };
 
   private onBlur = (): void => {
+    // Pause when the window loses focus or the tab is hidden, so the battle
+    // doesn't carry on unseen. Coming back leaves it paused until the player resumes.
+    if (this.sim.phase === 'playing' && (document.hidden || !document.hasFocus())) {
+      this.sim.togglePause();
+      this.syncBodyDataset();
+      this.callbacks.onHudUpdate(this.sim.getHudSnapshot());
+    }
     this.keys.clear();
     this.virtualMoveX = 0;
     this.virtualMoveZ = 0;

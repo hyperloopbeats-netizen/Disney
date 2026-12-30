@@ -44,7 +44,12 @@ The first match walks new players through the basics in three short steps.
 
 ## Code map
 
-- `src/game/core/simulation.ts`: the fixed-step simulation (combat, AI, economy, story).
+- `src/game/core/simulation.ts`: the fixed-step simulation's state, its step order and its public API.
+- `src/game/core/systems/`: the simulation's systems, each a set of functions that take the simulation:
+  `commander.ts` (player movement and attacks), `soldiers.ts` (squad and enemy AI, the boss),
+  `combat.ts` (hits, projectiles, props, the gate), `spawning.ts` (match reset and spawns),
+  `economy.ts` (shop, upgrades, hero XP) and `world.ts` (loot, orbs, telegraphs, story, match end).
+- `src/game/core/mathUtils.ts`: shared math helpers.
 - `src/game/core/hudSnapshot.ts`: the HUD data the simulation hands to React.
 - `src/game/core/banking.ts`: saves a match's rewards once, salvaging items past the 40-item limit.
 - `src/game/core/rng.ts`: the seeded random generator; the same level seed plays the same match.

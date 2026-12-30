@@ -11,6 +11,7 @@ import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { ArmoryTab, UpgradesModal } from './components/UpgradesModal';
 import { BreachLedgerSimulation } from './game/core/simulation';
+import { bankMatchResult } from './game/core/banking';
 import { loadSave, writeSave } from './game/core/storage';
 import {
   CombatStance,
@@ -45,6 +46,7 @@ export default function App() {
   );
 
   const saveRef = useRef(save);
+  const matchBankedRef = useRef(false);
   saveRef.current = save;
 
   useEffect(() => {
@@ -90,29 +92,24 @@ export default function App() {
     const engine = new BattlefieldEngine(container, sim, {
       onHudUpdate: (nextSnap) => {
         setSnap(nextSnap);
-        // Bank collected loot & best score automatically on phase change
+        // Bank the match once, on the first HUD update after it ends. The HUD
+        // keeps updating ten times a second on the victory and defeat screens,
+        // so without this guard the save was rewritten (and Scrap added) on
+        // every tick.
         if (nextSnap.phase === 'victory' || nextSnap.phase === 'defeat') {
-          const cur = saveRef.current;
-          const newLoot = sim.collectedItems.filter((it) => !cur.inventory.some((x) => x.id === it.id));
-          if (newLoot.length > 0 || nextSnap.score > cur.bestScore || nextSnap.phase === 'victory') {
+          if (!matchBankedRef.current) {
+            matchBankedRef.current = true;
+            const banked = bankMatchResult(saveRef.current, nextSnap, sim.collectedItems);
             sim.collectedItems = [];
-            persist({
-              ...cur,
-              inventory: [...newLoot, ...cur.inventory].slice(0, 40),
-              scrap: cur.scrap + nextSnap.scrap,
-              bestScore: Math.max(cur.bestScore, nextSnap.score),
-              highestRift:
-                nextSnap.phase === 'victory'
-                  ? Math.max(cur.highestRift, nextSnap.riftTier + 1)
-                  : cur.highestRift,
-              ledgerHeadHash: nextSnap.ledgerHeadHash,
-              ledgerCount: nextSnap.ledgerCount,
-            });
+            persist(banked);
           }
+        } else if (nextSnap.phase === 'playing' || nextSnap.phase === 'title') {
+          matchBankedRef.current = false;
         }
       },
-      onCalloutsUpdate: setCallouts,
-      onLootLabelsUpdate: setLootLabels,
+      // Skip the re-render when both the old and new lists are empty.
+      onCalloutsUpdate: (next) => setCallouts((prev) => (prev.length === 0 && next.length === 0 ? prev : next)),
+      onLootLabelsUpdate: (next) => setLootLabels((prev) => (prev.length === 0 && next.length === 0 ? prev : next)),
       onAudioMuteChange: setMuted,
       onToggleSanctum: () => {
         setCodexOpen(false);

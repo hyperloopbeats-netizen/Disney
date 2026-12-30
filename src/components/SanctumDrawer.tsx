@@ -52,7 +52,7 @@ export function SanctumDrawer({
       squad: save.squadArchetype,
       team: save.playerTeam,
       morale: Number(snap.squadMorale01.toFixed(2)),
-      scrap: Math.round(snap.scrap + save.scrap),
+      scrap: Math.round(snap.scrap),
       kills: snap.kills,
       score: Math.round(snap.score),
     });

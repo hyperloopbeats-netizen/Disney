@@ -12,7 +12,9 @@ import {
   verifyFormationAndAnatomy,
   verifyShieldWallGuardAndWedgeFlank,
 } from './harnesses';
+import { bankMatchResult } from './banking';
 import { sha256Hex } from './ledger';
+import { createDefaultSave } from './storage';
 import { BreachLedgerSimulation } from './simulation';
 import { STORY_ACTS } from './storyline';
 import {
@@ -504,4 +506,31 @@ test('Post-kill restore orbs restore hero HP, unit HP, or unit count', () => {
 
   assert.ok(sim.commander.hp > 200, 'Hero heal orb should restore commander HP');
   assert.ok(ally.hp > ally.maxHp * 0.4, 'Unit heal orb should restore squad HP');
+});
+
+test('Match rewards bank once as plain totals, not on every victory-screen tick', () => {
+  const save = createDefaultSave();
+  const sim = new BreachLedgerSimulation({
+    playerTeam: TeamId.IronDawn,
+    commanderClass: CommanderClassId.BastionWarden,
+    squadArchetype: SquadArchetypeId.Shieldbearers,
+    equippedAspects: [],
+    equippedGear: {},
+    riftTier: 1,
+    lowGoreMode: false,
+    bestScore: 0,
+    initialScrap: save.scrap,
+    levelSeed: 101,
+  });
+  sim.reset(true);
+  sim.scrap += 320; // pretend the match earned 320 Scrap
+  const snap = { ...sim.getHudSnapshot(), phase: 'victory' as const };
+
+  const banked = bankMatchResult(save, snap, []);
+  assert.equal(banked.scrap, save.scrap + 320);
+  assert.equal(banked.highestRift, Math.max(save.highestRift, 2));
+
+  // Banking the same finished match again must not add anything.
+  const again = bankMatchResult(banked, snap, []);
+  assert.equal(again.scrap, banked.scrap);
 });

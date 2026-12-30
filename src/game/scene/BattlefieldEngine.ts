@@ -108,6 +108,7 @@ export interface EngineCallbacks {
   onToggleSanctum?: () => void;
   onToggleCodex?: () => void;
   onToggleUpgrades?: () => void;
+  onToggleOrders?: () => void;
 }
 
 function detectSoftwareGl(): boolean {
@@ -1539,6 +1540,11 @@ export class BattlefieldEngine {
 
     if (code === 'KeyU') {
       this.callbacks.onToggleUpgrades?.();
+      return;
+    }
+
+    if (code === 'KeyG') {
+      if (this.sim.phase === 'playing') this.callbacks.onToggleOrders?.();
       return;
     }
 

@@ -43,6 +43,7 @@ interface PlayingHudProps {
   onStance: (s: CombatStance) => void;
   onCastSkill: (name: 'cleave' | 'slam' | 'rally' | 'volley' | 'dodge') => void;
   onRecallToPub: () => void;
+  onOpenOrders?: () => void;
   onVirtualMove: (x: number, z: number, braceHeld?: boolean) => void;
   onRightStick: (x: number, y: number, held: boolean, released?: boolean) => void;
 }
@@ -164,6 +165,7 @@ export function PlayingHud({
   onStance,
   onCastSkill,
   onRecallToPub,
+  onOpenOrders,
   onVirtualMove,
   onRightStick,
 }: PlayingHudProps) {
@@ -590,11 +592,26 @@ export function PlayingHud({
             </div>
 
             <div className="flex items-center gap-1 ml-auto">
+              {onOpenOrders && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Open squad orders menu"
+                  title={`Squad orders [${displayKey(keyBindings, 'G')}]`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onOpenOrders();
+                  }}
+                  className="px-1.5 py-[1px] rounded-t border border-[#9f7638]/75 bg-[#12100f]/92 text-[#f3e3c3] text-[8px] font-mono-num hover:border-[#e0a751] cursor-pointer"
+                >
+                  Orders[{displayKey(keyBindings, 'G')}]
+                </button>
+              )}
               <button
                 type="button"
                 tabIndex={-1}
                 aria-label="Recall wounded troops to nearest Pub"
-                title="Recall wounded troops to Pub [H]"
+                title={`Recall wounded troops to Pub [${displayKey(keyBindings, 'H')}]`}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onRecallToPub();
@@ -602,7 +619,7 @@ export function PlayingHud({
                 className="px-1.5 py-[1px] rounded-t border border-emerald-600/75 bg-emerald-950/90 text-emerald-200 text-[8px] font-mono-num flex items-center gap-0.5 hover:border-emerald-300 cursor-pointer"
               >
                 <Home className="w-2.5 h-2.5" />
-                <span>Pub[H]</span>
+                <span>Pub[{displayKey(keyBindings, 'H')}]</span>
               </button>
               <div
                 className="px-1.5 py-[1px] rounded-t border border-b-0 border-[#9f7638]/75 font-mono-num text-[8px] sm:text-[9px] font-bold text-[#f3e3c3]"

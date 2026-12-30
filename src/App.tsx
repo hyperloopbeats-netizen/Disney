@@ -8,6 +8,7 @@ import { CodexDrawer } from './components/CodexDrawer';
 import { PlayingHud } from './components/PlayingHud';
 import { SanctumDrawer } from './components/SanctumDrawer';
 import { StatusModal } from './components/StatusModal';
+import { RadialOrdersMenu } from './components/RadialOrdersMenu';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { nextTutorialStep, TutorialHint, TutorialStep } from './components/TutorialHint';
@@ -52,6 +53,7 @@ export default function App() {
   // Once the player toggles touch controls by hand, resizing no longer changes them.
   const mobileControlsManualRef = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [tutorialStep, setTutorialStep] = useState<TutorialStep>(() => (loadSave().tutorialDone ? 3 : 0));
   const tutorialStartFormationRef = useRef<FormationShape | null>(null);
@@ -132,6 +134,8 @@ export default function App() {
     persist({ ...saveRef.current, keyBindings: b });
   };
 
+  const closeOrders = useCallback(() => setOrdersOpen(false), []);
+
   const onKeyCaptureChange = useCallback((capturing: boolean) => {
     if (engineRef.current) engineRef.current.keyCaptureActive = capturing;
   }, []);
@@ -203,6 +207,7 @@ export default function App() {
         setUpgradesOpen(false);
         setCodexOpen((v) => !v);
       },
+      onToggleOrders: () => setOrdersOpen((v) => !v),
       onToggleUpgrades: () => {
         setSanctumOpen(false);
         setCodexOpen(false);
@@ -473,6 +478,7 @@ export default function App() {
           }}
           onCastSkill={(name) => engineRef.current?.triggerSkill(name)}
           onRecallToPub={() => engineRef.current?.triggerRecallToPub()}
+          onOpenOrders={() => setOrdersOpen(true)}
           onVirtualMove={(x, z, brace) => engineRef.current?.setVirtualInput(x, z, brace)}
           onRightStick={(x, y, held, released) => engineRef.current?.setRightStickInput(x, y, held, released)}
         />
@@ -511,6 +517,25 @@ export default function App() {
 
       {/* Codex & Live Verification Harnesses Drawer */}
       {codexOpen && <CodexDrawer onClose={() => setCodexOpen(false)} />}
+
+      {/* Radial squad orders */}
+      {ordersOpen && snap && snap.phase === 'playing' && (
+        <RadialOrdersMenu
+          activeFormation={snap.activeFormation}
+          activeStance={snap.activeStance}
+          keyBindings={save.keyBindings}
+          onFormation={(f) => {
+            simRef.current?.setFormation(f);
+            if (simRef.current) setSnap(simRef.current.getHudSnapshot());
+          }}
+          onStance={(s) => {
+            simRef.current?.setStance(s);
+            if (simRef.current) setSnap(simRef.current.getHudSnapshot());
+          }}
+          onRecall={() => engineRef.current?.triggerRecallToPub()}
+          onClose={closeOrders}
+        />
+      )}
 
       {/* First-match tutorial */}
       {snap && snap.phase === 'playing' && !settingsOpen && (

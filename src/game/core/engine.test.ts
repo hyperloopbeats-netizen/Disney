@@ -13,7 +13,7 @@ import {
   verifyShieldWallGuardAndWedgeFlank,
 } from './harnesses';
 import { bankMatchResult, fitInventory, SALVAGE_VALUE } from './banking';
-import { buildKeyTranslation, displayKey, rebind, translateKey } from './keyBindings';
+import { buildKeyTranslation, displayKey, KEY_ACTIONS, rebind, translateKey } from './keyBindings';
 import { LedgerKernel, sha256Hex } from './ledger';
 import { createDefaultSave } from './storage';
 import { BreachLedgerSimulation } from './simulation';
@@ -625,4 +625,10 @@ test('A full inventory salvages the weakest items for Scrap and keeps equipped o
   assert.ok(fit.inventory.some((it) => it.id === equipped.id));
   assert.equal(fit.salvaged.length, 6);
   assert.equal(fit.salvagedScrap, 6 * SALVAGE_VALUE[LootRarity.Common]);
+});
+
+test('Every action has its own default key, including the orders menu', () => {
+  const codes = KEY_ACTIONS.map((a) => a.defaultCode);
+  assert.equal(new Set(codes).size, codes.length);
+  assert.ok(KEY_ACTIONS.some((a) => a.id === 'orders' && a.defaultCode === 'KeyG'));
 });

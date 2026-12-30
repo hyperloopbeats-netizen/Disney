@@ -35,6 +35,7 @@ GitHub Actions runs all three on every push to `main` and on pull requests.
 | Formations | 1 to 4 |
 | Stances | Z X V B |
 | Recall wounded | H |
+| Orders menu (formations, stances, recall) | G |
 | Sanctum / Armory / Codex | I / U / C |
 | Pause / Mute | P or Escape / M |
 
